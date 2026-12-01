@@ -362,6 +362,7 @@ kbd{font-family:var(--mono);background:var(--card-2);border:1px solid var(--line
       <input type="file" id="fileIn" accept="application/json" style="display:none">
       <div class="hint">Tus datos viven solo en este teléfono. Haz una copia de vez en cuando; si borras el historial de Safari o la app, se pierden.</div>
     </div>
+    <div id="appVersion" style="text-align:center;font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--stone);margin:6px 0 90px;cursor:pointer"></div>
   </section>
 </main>
 
@@ -1353,8 +1354,29 @@ render();
 setTimeout(reminderTick,3000);
 
 /* ---------- PWA: register service worker (offline + installable) ---------- */
+const APP_VERSION='v22';
+(function(){
+  const el=document.getElementById('appVersion'); if(!el) return;
+  el.textContent=`Cuentas ${APP_VERSION} · tocá para buscar actualización`;
+  el.onclick=async()=>{
+    el.textContent='Actualizando…';
+    try{
+      if('serviceWorker' in navigator){
+        const regs=await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r=>r.update().catch(()=>{})));
+      }
+      if(window.caches){const ks=await caches.keys(); await Promise.all(ks.map(k=>caches.delete(k)));}
+    }catch(e){}
+    location.reload();
+  };
+})();
 if('serviceWorker' in navigator){
-  window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{
+      // look for a new version every time the app comes back to the foreground
+      document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') reg.update().catch(()=>{}); });
+    }).catch(()=>{});
+  });
 }
 </script>
 </body>
