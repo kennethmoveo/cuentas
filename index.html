@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#16150F">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Cuentas">
 <title>Cuentas</title>
 <link rel="manifest" href="manifest.json">
@@ -26,8 +26,10 @@
   --pad: env(safe-area-inset-bottom, 0px);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0;background:var(--paper);color:var(--ink);
+html{background:var(--ink)}
+html,body{margin:0;padding:0;color:var(--ink);
   font-family:var(--disp);overscroll-behavior-y:none}
+body{background:var(--paper)}
 body{max-width:480px;margin:0 auto;min-height:100vh;position:relative;
   background-image:linear-gradient(var(--paper-2) .5px,transparent .5px);background-size:100% 3px;background-attachment:fixed}
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
@@ -673,19 +675,30 @@ function renderMas(){
   const trl=document.getElementById('trList');
   const groups={};
   S.tx.filter(t=>t.transferId).forEach(t=>{(groups[t.transferId]=groups[t.transferId]||[]).push(t);});
-  const pairs=Object.values(groups).filter(p=>p.length===2).map(p=>{
+  const allPairs=Object.values(groups).filter(p=>p.length===2).map(p=>{
     const out = p.find(t=>((t.bucket==='aho'||t.bucket==='inv') && t.amount<0) || ((t.bucket==='gf'||t.bucket==='gv') && t.amount>0)) || p[0];
     const inn = p.find(t=>t!==out) || p[1];
     return {out,inn,tid:p[0].transferId,date:out.date};
-  }).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10);
+  }).sort((a,b)=>b.date.localeCompare(a.date));
   const fmtMY=d=>`${MONTHS_ES[+d.slice(5,7)-1]} ${d.slice(0,4)}`;
-  trl.innerHTML = pairs.length ? pairs.map(p=>`
+  const showAll=!!window.__trShowAll;
+  const pairs = showAll ? allPairs : allPairs.slice(0,3);
+  const rowsHtml = pairs.map(p=>`
     <div class="row" data-tredit="${p.tid}">
       <div class="chip" style="background:var(--stone)">↔</div>
       <div class="info"><div class="t1">${BUCKETS[p.out.bucket].name} ${fmtMY(p.out.date)} → ${BUCKETS[p.inn.bucket].name} ${fmtMY(p.inn.date)}</div>
         <div class="t2"><span>${money(Math.abs(p.out.amount))}</span>${p.out.note && !/^Traspaso /.test(p.out.note)?`<span>·</span><span>${p.out.note}</span>`:''}</div></div>
-      <div class="amt">↔</div></div>`).join('')
+      <div class="amt">↔</div></div>`).join('');
+  const toggleBtn = allPairs.length>3
+    ? (showAll
+        ? `<div class="row" id="trToggle" style="cursor:pointer;justify-content:center;color:var(--stone)"><div class="info" style="text-align:center"><div class="t1">Colapsar lista</div></div></div>`
+        : `<div class="row" id="trToggle" style="cursor:pointer;justify-content:center;color:var(--stone)"><div class="info" style="text-align:center"><div class="t1">Mostrar todos (${allPairs.length})</div></div></div>`)
+    : '';
+  trl.innerHTML = allPairs.length
+    ? rowsHtml + toggleBtn
     : `<div class="empty">Sin traspasos registrados.</div>`;
+  const tog=document.getElementById('trToggle');
+  if(tog) tog.onclick=(e)=>{e.stopPropagation();window.__trShowAll=!window.__trShowAll;renderMas();};
   // debts
   const dl=document.getElementById('debtsList');
   const totalDebt=S.debts.reduce((a,d)=>a+(d.amount||0),0);
@@ -994,13 +1007,26 @@ function transferSheet(editId){
   }
   drawTransfer();
 }
+// Disponible en una bolsa/mes para traspasar: igual a lo que muestra el "disponible" del home de ese mes.
+function transferMax(bucket, ym){
+  if(!ym||!/^\d{4}-\d{2}$/.test(ym)) return 0;
+  const y=+ym.slice(0,4), m=+ym.slice(5,7)-1;
+  const inc=incomeOf(m,y);
+  const alloc=inc*allocFor(ym)[bucket];
+  const net=bucketTransfersNet(bucket,m,y);
+  const used=budgetUsed(bucket,m,y);
+  return alloc+net-used;
+}
 function drawTransfer(){
   const st=transferState;
   const bkOpts=[['gf','Gastos fijos'],['gv','Gastos variables'],['aho','Ahorros'],['inv','Inversiones']];
+  const maxFrom=transferMax(st.fromB, st.fromMonth);
+  const maxTxt = `Disponible en ${BUCKETS[st.fromB].name} (${st.fromMonth}): <b>${money(maxFrom)}</b>`;
   openSheet(`
     <h2>${st.editId?'Editar traspaso':'Traspaso entre meses'}<button class="x" data-close>✕</button></h2>
     <div class="hint" style="margin:0 0 12px">Mové saldo de una bolsa/mes hacia otra bolsa/mes. El movimiento queda registrado en ambos meses.</div>
     <div class="amtin"><span class="cur">${cur()}</span><input id="trAmt" type="number" inputmode="decimal" placeholder="0" value="${st.amount||''}" autofocus></div>
+    <div class="hint" id="trMaxHint" style="margin:-6px 0 12px;text-align:right">${maxTxt}</div>
     <div class="split">
       <div class="field"><label class="fl">Desde bolsa</label>
         <select id="trFrom">${bkOpts.map(([k,l])=>`<option value="${k}" ${st.fromB===k?'selected':''}>${l}</option>`).join('')}</select></div>
@@ -1017,6 +1043,16 @@ function drawTransfer(){
     <button class="save" id="trSave">${st.editId?'Guardar cambios':'Registrar traspaso'}</button>
     ${st.editId?`<button class="ghost" id="trDel">Eliminar traspaso</button>`:''}
   `);
+  // reactive max-hint
+  const updMax=()=>{
+    const fb=document.getElementById('trFrom').value;
+    const fm=document.getElementById('trFromMonth').value;
+    st.fromB=fb; st.fromMonth=fm;
+    const mx=transferMax(fb,fm);
+    document.getElementById('trMaxHint').innerHTML=`Disponible en ${BUCKETS[fb].name} (${fm}): <b>${money(mx)}</b>`;
+  };
+  document.getElementById('trFrom').onchange=updMax;
+  document.getElementById('trFromMonth').onchange=updMax;
   document.getElementById('trSave').onclick=commitTransfer;
   const del=document.getElementById('trDel');
   if(del) del.onclick=()=>{deleteTx(S.tx.find(x=>x.transferId===st.editId).id);closeSheet();render();toast('Traspaso eliminado');};
