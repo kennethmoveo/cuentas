@@ -495,6 +495,19 @@ function budgetUsed(b,m,y){
   return tx.filter(t=>t.type==='expense').reduce((a,t)=>a+t.amount,0);
 }
 // Net transfer movement for a bucket in a given month (in - out).
+// Single source of truth for a bucket's budget in a month (used by Inicio AND traspasos).
+// GF/GV: budgetUsed already nets transfers (expense sign convention) -> base = alloc.
+// AHO/INV: budgetUsed excludes transfers -> base = alloc + net transfers.
+function bucketAvailable(b,m,y){
+  y = y ?? curYear;
+  const alloc = incomeOf(m,y) * (allocFor(mkey(m,y))[b]||0);
+  const used  = budgetUsed(b,m,y);
+  const isSave = b==='aho'||b==='inv';
+  const base  = isSave ? alloc + bucketTransfersNet(b,m,y) : alloc;
+  let resta = base - used;
+  if(Math.abs(resta) < 0.005) resta = 0;   // avoid "₪-0" from float noise
+  return {alloc, base, used, resta, isSave};
+}
 function bucketTransfersNet(b,m,y){
   const tx=txMonth(m,y).filter(t=>t.bucket===b&&t.transferId);
   if(b==='gf'||b==='gv'){
@@ -550,24 +563,10 @@ function renderInicio(){
   const inc0=inc||0;
   const wrap=document.getElementById('buckets');wrap.innerHTML='';
   ['gf','gv','aho','inv'].forEach(b=>{
-    const alloc=inc0*curAlloc[b];
-    const used=budgetUsed(b,curMonth);
-    const isSave=b==='aho'||b==='inv';
-    let base, resta, spent, over, pct;
-    if(isSave){
-      const net=bucketTransfersNet(b,curMonth); // + entered, - left
-      base=alloc+net;
-      resta=base-used;         // disponible para aportar
-      spent=used;              // "aportado" a metas / pool normal (sin traspasos)
-      over=resta<0;
-      pct=base>0?Math.min(used/base*100,100):(used>0?100:0);
-    } else {
-      base=alloc;
-      spent=used;              // gastos netos ya incluyen signo de traspasos
-      resta=base-used;
-      over=resta<0&&base>0;
-      pct=base>0?Math.min(Math.max(used,0)/base*100,100):(used>0?100:0);
-    }
+    const {base, used, resta, isSave} = bucketAvailable(b,curMonth,curYear);
+    const spent=used;
+    const over = isSave ? resta<0 : (resta<0 && base>0);
+    const pct = base>0 ? Math.min(Math.max(used,0)/base*100,100) : (used>0?100:0);
     const card=document.createElement('div');card.className='bk';
     card.innerHTML=`
       <span class="tag" style="background:${BUCKETS[b].hex}">${BUCKETS[b].name}</span>
@@ -1011,11 +1010,7 @@ function transferSheet(editId){
 function transferMax(bucket, ym){
   if(!ym||!/^\d{4}-\d{2}$/.test(ym)) return 0;
   const y=+ym.slice(0,4), m=+ym.slice(5,7)-1;
-  const inc=incomeOf(m,y);
-  const alloc=inc*allocFor(ym)[bucket];
-  const net=bucketTransfersNet(bucket,m,y);
-  const used=budgetUsed(bucket,m,y);
-  return alloc+net-used;
+  return bucketAvailable(bucket,m,y).resta;
 }
 function drawTransfer(){
   const st=transferState;
